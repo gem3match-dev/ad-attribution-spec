@@ -38,124 +38,64 @@ it, and three checks that prove it works. Every figure below is cited to the
 platform's own documentation.</p>
 <h1>Ad attribution pipeline: re-pull windows and upsert keys</h1>
 <p>One page. Written for whoever builds this, not for a manager.</p>
-<p>Why it exists: every one of these four platforms revises numbers for a past date</p>
-<p>after the date has closed. If the pipeline writes each day once and never looks</p>
-<p>back, those revisions never arrive, and CPL / ROAS drift away from what the</p>
-<p>platform's own dashboard shows. Nobody notices for weeks. Then a client compares</p>
-<p>two screens and the whole report loses credibility.</p>
-<p>The fix is two settings: re-pull a rolling window, and upsert on a stable key</p>
-<p>instead of inserting.</p>
+<p>Why it exists: every one of these four platforms revises numbers for a past date after the date has closed. If the pipeline writes each day once and never looks back, those revisions never arrive, and CPL / ROAS drift away from what the platform's own dashboard shows. Nobody notices for weeks. Then a client compares two screens and the whole report loses credibility.</p>
+<p>The fix is two settings: re-pull a rolling window, and upsert on a stable key instead of inserting.</p>
 <hr>
 <h2>The two settings that matter</h2>
-<p><strong>1. Re-pull window</strong> - how far back every scheduled run must re-fetch, not just</p>
-<p>yesterday.</p>
-<p><strong>2. Upsert key</strong> - the columns that identify one row, so a re-fetched day</p>
-<p>overwrites instead of duplicating.</p>
-<p>Everything else (auth, pagination, field mapping) is ordinary engineering. These two</p>
-<p>are the ones that get skipped.</p>
+<p><strong>1. Re-pull window</strong> - how far back every scheduled run must re-fetch, not just yesterday.</p>
+<p><strong>2. Upsert key</strong> - the columns that identify one row, so a re-fetched day overwrites instead of duplicating.</p>
+<p>Everything else (auth, pagination, field mapping) is ordinary engineering. These two are the ones that get skipped.</p>
 <hr>
 <h2>Meta (Facebook / Instagram)</h2>
-<pre>
-re-pull window   28 days
+<pre>re-pull window   28 days
 upsert key       account_id, campaign_id, adset_id, ad_id, date, attribution_setting
 latency          not stated in the docs page read this session; the attribution
-                 window is the governing number, and 28 days is the standard maximum
-</pre>
+                 window is the governing number, and 28 days is the standard maximum</pre>
 <p>Notes worth passing on:</p>
 <ul>
-<li>Attribution setting belongs in the key. The same ad can report different conversion</li>
+<li>Attribution setting belongs in the key. The same ad can report different conversion counts under a 1-day-click / 7-day-click view and a 7-day-click / 1-day-view view. If <code>attribution_setting</code> is not in the key, those two rows overwrite each other and the number silently halves or doubles.</li>
+<li>Spend is in the ad account currency. If clients span currencies, store the currency and the fx rate per row; converting at report time gives a different total every run and nobody can reconcile it.</li>
 </ul>
-<p>  counts under a 1-day-click / 7-day-click view and a 7-day-click / 1-day-view view.</p>
-<p>  If <code>attribution_setting</code> is not in the key, those two rows overwrite each other and</p>
-<p>  the number silently halves or doubles.</p>
-<ul>
-<li>Spend is in the ad account currency. If clients span currencies, store the currency</li>
-</ul>
-<p>  and the fx rate per row; converting at report time gives a different total every</p>
-<p>  run and nobody can reconcile it.</p>
 <h2>TikTok</h2>
-<pre>
-re-pull window   48 hours minimum, 7 days if UV / reach metrics are used
+<pre>re-pull window   48 hours minimum, 7 days if UV / reach metrics are used
 upsert key       advertiser_id, campaign_id, adgroup_id, ad_id, stat_date
-latency          day-level 48 hours; hour-level 16 hours; minute-level ~30 minutes
-</pre>
-<p>This is the best-documented of the four, and the numbers are from TikTok's own data</p>
-<p>latency page:</p>
+latency          day-level 48 hours; hour-level 16 hours; minute-level ~30 minutes</pre>
+<p>This is the best-documented of the four, and the numbers are from TikTok's own data latency page:</p>
 <ul>
-<li>Day-level data, including <code>tax_spend</code> in Business Center reports: <strong>48 hours</strong></li>
+<li>Day-level data, including <code>tax_spend</code> in Business Center reports: <strong>48 hours</strong> latency.</li>
+<li>Hour-level data - unique visitor metrics, <code>cash_spend</code>, <code>voucher_spend</code>, and all data when breaking down by <code>ad_type</code>, asset dimensions or <code>search_terms</code>: <strong>16 hours</strong> latency.</li>
+<li>Minute-level (real-time) data: about <strong>30 minutes</strong>, but TikTok states it can reach or exceed <strong>2 hours</strong> in extreme cases.</li>
+<li>Real-time data gets "minor modifications" and <strong>"a data fix script is executed every day at 12:00 (UTC+0)"</strong>.</li>
 </ul>
-<p>  latency.</p>
-<ul>
-<li>Hour-level data - unique visitor metrics, <code>cash_spend</code>, <code>voucher_spend</code>, and all</li>
-</ul>
-<p>  data when breaking down by <code>ad_type</code>, asset dimensions or <code>search_terms</code>:</p>
-<p>  <strong>16 hours</strong> latency.</p>
-<ul>
-<li>Minute-level (real-time) data: about <strong>30 minutes</strong>, but TikTok states it can</li>
-</ul>
-<p>  reach or exceed <strong>2 hours</strong> in extreme cases.</p>
-<ul>
-<li>Real-time data gets "minor modifications" and **"a data fix script is executed</li>
-</ul>
-<p>  every day at 12:00 (UTC+0)"**.</p>
-<p>That last line is the practical one: if you pull before 12:00 UTC you are reading</p>
-<p>pre-fix numbers. Schedule the daily run after it.</p>
+<p>That last line is the practical one: if you pull before 12:00 UTC you are reading pre-fix numbers. Schedule the daily run after it.</p>
 <p>Two further traps:</p>
 <ul>
-<li><strong>Rate limit is per advertiser, not per app.</strong> With several clients under one</li>
+<li><strong>Rate limit is per advertiser, not per app.</strong> With several clients under one developer app, a shared token throttles mid-run. The workflow needs backoff and a resume point, not a <code>continue on error</code> that silently drops the day.</li>
+<li>Reach and frequency are deduplicated metrics. They cannot be summed across days - adding Monday's reach to Tuesday's double-counts anyone who saw both. Any "total reach" column has to be computed by the platform, not by the pipeline.</li>
 </ul>
-<p>  developer app, a shared token throttles mid-run. The workflow needs backoff and a</p>
-<p>  resume point, not a <code>continue on error</code> that silently drops the day.</p>
-<ul>
-<li>Reach and frequency are deduplicated metrics. They cannot be summed across days -</li>
-</ul>
-<p>  adding Monday's reach to Tuesday's double-counts anyone who saw both. Any "total</p>
-<p>  reach" column has to be computed by the platform, not by the pipeline.</p>
 <h2>LinkedIn Ads</h2>
-<pre>
-re-pull window   7 days
+<pre>re-pull window   7 days
 upsert key       account_id, campaign_id, creative_id, date, pivot
 latency          no latency figure could be read from the official reporting page
                  in this session; treat the first 7 days after a date closes as
-                 provisional
-</pre>
+                 provisional</pre>
 <p>Notes:</p>
 <ul>
-<li>LinkedIn reports are pivot-based. The same campaign produces different rows</li>
+<li>LinkedIn reports are pivot-based. The same campaign produces different rows depending on whether the pivot is by campaign, by creative, or by member company. <code>pivot</code> must be in the key or the pivots overwrite each other.</li>
+<li>Spend arrives in the account currency with no conversion performed. Same rule as Meta: store currency and rate per row.</li>
+<li>The reporting API version in use expires on a published schedule (the 202601 version sunsets 2027-01-15). Pin the version in config and put the sunset date in the runbook, or the pipeline stops one morning with no code change.</li>
 </ul>
-<p>  depending on whether the pivot is by campaign, by creative, or by member company.</p>
-<p>  <code>pivot</code> must be in the key or the pivots overwrite each other.</p>
-<ul>
-<li>Spend arrives in the account currency with no conversion performed. Same rule as</li>
-</ul>
-<p>  Meta: store currency and rate per row.</p>
-<ul>
-<li>The reporting API version in use expires on a published schedule (the 202601</li>
-</ul>
-<p>  version sunsets 2027-01-15). Pin the version in config and put the sunset date in</p>
-<p>  the runbook, or the pipeline stops one morning with no code change.</p>
 <h2>YouTube (Google Ads + Analytics)</h2>
-<pre>
-re-pull window   7 days
+<pre>re-pull window   7 days
 upsert key       channel_id or customer_id, campaign_id, video_id, date
 latency          "analytics data is not real-time. Data processing typically
-                 introduces a latency" (Google's data model page, read this session)
-</pre>
+                 introduces a latency" (Google's data model page, read this session)</pre>
 <p>Notes:</p>
 <ul>
-<li>Cost data lives on the Google Ads side; view and engagement data lives in YouTube</li>
+<li>Cost data lives on the Google Ads side; view and engagement data lives in YouTube Analytics. They are two different APIs with two different property sets and two different date boundaries. Joining them on date alone will not reconcile; join on date plus video or campaign.</li>
+<li>Google Ads reports "cost" for the account currency and also exposes a customer-level currency code; convert once, at write time.</li>
+<li>YouTube Analytics is not real-time and its data settles over roughly a day. Do not run the dashboard off "today".</li>
 </ul>
-<p>  Analytics. They are two different APIs with two different property sets and two</p>
-<p>  different date boundaries. Joining them on date alone will not reconcile; join on</p>
-<p>  date plus video or campaign.</p>
-<ul>
-<li>Google Ads reports "cost" for the account currency and also exposes a</li>
-</ul>
-<p>  customer-level currency code; convert once, at write time.</p>
-<ul>
-<li>YouTube Analytics is not real-time and its data settles over roughly a day. Do not</li>
-</ul>
-<p>  run the dashboard off "today".</p>
 <hr>
 <h2>The table to hand over</h2>
 <table>
@@ -166,44 +106,22 @@ latency          "analytics data is not real-time. Data processing typically
 <tr><td>YouTube</td><td>7 days</td><td>channel/customer, campaign, video, date</td><td>analytics is not real-time; cost and views are separate APIs</td></tr>
 </table>
 <h2>The three checks that prove it works</h2>
-<p>1. <strong>Row count reconciliation.</strong> After each run, compare the rows written for a date</p>
-<p>   against the platform's own reported total for that date. Disagreement means the</p>
-<p>   pull was partial, and a partial pull is the failure that looks like success.</p>
-<p>2. <strong>Re-run produces no new rows.</strong> Run the same date twice; the second run must</p>
-<p>   update zero rows and insert zero. If it inserts, the upsert key is wrong.</p>
-<p>3. <strong>A revised figure overwrites.</strong> Take a date, change a stored spend value, re-run,</p>
-<p>   and confirm the platform's value returns. If the old value survives, the write is</p>
-<p>   append-only somewhere in the chain.</p>
+<p>1. <strong>Row count reconciliation.</strong> After each run, compare the rows written for a date against the platform's own reported total for that date. Disagreement means the pull was partial, and a partial pull is the failure that looks like success. 2. <strong>Re-run produces no new rows.</strong> Run the same date twice; the second run must update zero rows and insert zero. If it inserts, the upsert key is wrong. 3. <strong>A revised figure overwrites.</strong> Take a date, change a stored spend value, re-run, and confirm the platform's value returns. If the old value survives, the write is append-only somewhere in the chain.</p>
 <h2>What this document does not cover</h2>
 <ul>
 <li>Auth flows, token refresh, and secret storage.</li>
 <li>Field-by-field mapping into your warehouse schema.</li>
-<li>Backfilling history: that is one large paged pull per platform, using the same</li>
+<li>Backfilling history: that is one large paged pull per platform, using the same upsert keys, with the platform's own total as the reconciliation target.</li>
 </ul>
-<p>  upsert keys, with the platform's own total as the reconciliation target.</p>
-<p>I have not run this against a live ad account - I do not have one. The windows and</p>
-<p>keys above are from the platform documentation and the failure modes are the ones</p>
-<p>that show up in pipelines of this shape. Treat the first week as a check against the</p>
-<p>platform's own dashboard, and if a number disagrees, the upsert key is the first</p>
-<p>place to look.</p>
+<p>I have not run this against a live ad account - I do not have one. The windows and keys above are from the platform documentation and the failure modes are the ones that show up in pipelines of this shape. Treat the first week as a check against the platform's own dashboard, and if a number disagrees, the upsert key is the first place to look.</p>
 <hr>
 <p>Sources read while writing this:</p>
 <ul>
-<li>TikTok, <em>Data latency for reports</em> -</li>
+<li>TikTok, <em>Data latency for reports</em> - <a href="https://business-api.tiktok.com/portal/docs/data-latency-for-reports/v1.3">https://business-api.tiktok.com/portal/docs/data-latency-for-reports/v1.3</a></li>
+<li>Google, <em>YouTube Analytics API data model</em> - <a href="https://developers.google.com/youtube/analytics/data_model">https://developers.google.com/youtube/analytics/data_model</a></li>
+<li>LinkedIn, <em>Ads reporting</em> - <a href="https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/ads-reporting">https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/ads-reporting</a></li>
+<li>Meta, <em>Marketing API insights best practices</em> - <a href="https://developers.facebook.com/docs/marketing-api/insights/best-practices">https://developers.facebook.com/docs/marketing-api/insights/best-practices</a></li>
 </ul>
-<p>  <a href="https://business-api.tiktok.com/portal/docs/data-latency-for-reports/v1.3">https://business-api.tiktok.com/portal/docs/data-latency-for-reports/v1.3</a></p>
-<ul>
-<li>Google, <em>YouTube Analytics API data model</em> -</li>
-</ul>
-<p>  <a href="https://developers.google.com/youtube/analytics/data_model">https://developers.google.com/youtube/analytics/data_model</a></p>
-<ul>
-<li>LinkedIn, <em>Ads reporting</em> -</li>
-</ul>
-<p>  <a href="https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/ads-reporting">https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/ads-reporting</a></p>
-<ul>
-<li>Meta, <em>Marketing API insights best practices</em> -</li>
-</ul>
-<p>  <a href="https://developers.facebook.com/docs/marketing-api/insights/best-practices">https://developers.facebook.com/docs/marketing-api/insights/best-practices</a></p>
 <footer>
 Written by Chengjiao Long. Corrections welcome:
 longjiao1986@vip.qq.com.
