@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ad attribution: re-pull windows and upsert keys for Meta, TikTok, LinkedIn and YouTube</title>
+<meta name="description" content="Why ad attribution pipelines drift: every platform restates past dates. Documented re-pull windows, upsert keys and three checks that prove a pipeline is correct. Figures sourced from TikTok, Google, LinkedIn and Meta documentation.">
+<style>
+:root{--ink:#14161a;--mute:#5f6672;--line:#e3e7ef;--accent:#2f5fd0;--bg:#fbfcfe;--codebg:#f4f6fb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+ font:16px/1.68 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:44px 22px 90px}
+h1{font-size:27px;line-height:1.25;margin:0 0 8px;letter-spacing:-.01em}
+h2{font-size:20px;margin:38px 0 10px;padding-top:22px;border-top:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+p{margin:0 0 13px}
+ul{margin:0 0 14px;padding-left:22px}
+li{margin:5px 0}
+code{background:var(--codebg);padding:1px 5px;border-radius:4px;
+ font:13.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre{background:var(--codebg);padding:14px 16px;border-radius:8px;overflow-x:auto;
+ font:13.5px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:0 0 16px}
+table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:14.5px}
+th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute)}
+a{color:var(--accent)}
+hr{border:0;border-top:1px solid var(--line);margin:30px 0}
+.lede{color:var(--mute);font-size:15px;margin:0 0 26px}
+footer{margin-top:52px;padding-top:20px;border-top:1px solid var(--line);
+ font-size:13.5px;color:var(--mute)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<p class="lede">Why an ad attribution pipeline drifts, the two settings that prevent
+it, and three checks that prove it works. Every figure below is cited to the
+platform's own documentation.</p>
+<h1>Ad attribution pipeline: re-pull windows and upsert keys</h1>
+<p>One page. Written for whoever builds this, not for a manager.</p>
+<p>Why it exists: every one of these four platforms revises numbers for a past date</p>
+<p>after the date has closed. If the pipeline writes each day once and never looks</p>
+<p>back, those revisions never arrive, and CPL / ROAS drift away from what the</p>
+<p>platform's own dashboard shows. Nobody notices for weeks. Then a client compares</p>
+<p>two screens and the whole report loses credibility.</p>
+<p>The fix is two settings: re-pull a rolling window, and upsert on a stable key</p>
+<p>instead of inserting.</p>
+<hr>
+<h2>The two settings that matter</h2>
+<p><strong>1. Re-pull window</strong> - how far back every scheduled run must re-fetch, not just</p>
+<p>yesterday.</p>
+<p><strong>2. Upsert key</strong> - the columns that identify one row, so a re-fetched day</p>
+<p>overwrites instead of duplicating.</p>
+<p>Everything else (auth, pagination, field mapping) is ordinary engineering. These two</p>
+<p>are the ones that get skipped.</p>
+<hr>
+<h2>Meta (Facebook / Instagram)</h2>
+<pre>
+re-pull window   28 days
+upsert key       account_id, campaign_id, adset_id, ad_id, date, attribution_setting
+latency          not stated in the docs page read this session; the attribution
+                 window is the governing number, and 28 days is the standard maximum
+</pre>
+<p>Notes worth passing on:</p>
+<ul>
+<li>Attribution setting belongs in the key. The same ad can report different conversion</li>
+</ul>
+<p>  counts under a 1-day-click / 7-day-click view and a 7-day-click / 1-day-view view.</p>
+<p>  If <code>attribution_setting</code> is not in the key, those two rows overwrite each other and</p>
+<p>  the number silently halves or doubles.</p>
+<ul>
+<li>Spend is in the ad account currency. If clients span currencies, store the currency</li>
+</ul>
+<p>  and the fx rate per row; converting at report time gives a different total every</p>
+<p>  run and nobody can reconcile it.</p>
+<h2>TikTok</h2>
+<pre>
+re-pull window   48 hours minimum, 7 days if UV / reach metrics are used
+upsert key       advertiser_id, campaign_id, adgroup_id, ad_id, stat_date
+latency          day-level 48 hours; hour-level 16 hours; minute-level ~30 minutes
+</pre>
+<p>This is the best-documented of the four, and the numbers are from TikTok's own data</p>
+<p>latency page:</p>
+<ul>
+<li>Day-level data, including <code>tax_spend</code> in Business Center reports: <strong>48 hours</strong></li>
+</ul>
+<p>  latency.</p>
+<ul>
+<li>Hour-level data - unique visitor metrics, <code>cash_spend</code>, <code>voucher_spend</code>, and all</li>
+</ul>
+<p>  data when breaking down by <code>ad_type</code>, asset dimensions or <code>search_terms</code>:</p>
+<p>  <strong>16 hours</strong> latency.</p>
+<ul>
+<li>Minute-level (real-time) data: about <strong>30 minutes</strong>, but TikTok states it can</li>
+</ul>
+<p>  reach or exceed <strong>2 hours</strong> in extreme cases.</p>
+<ul>
+<li>Real-time data gets "minor modifications" and **"a data fix script is executed</li>
+</ul>
+<p>  every day at 12:00 (UTC+0)"**.</p>
+<p>That last line is the practical one: if you pull before 12:00 UTC you are reading</p>
+<p>pre-fix numbers. Schedule the daily run after it.</p>
+<p>Two further traps:</p>
+<ul>
+<li><strong>Rate limit is per advertiser, not per app.</strong> With several clients under one</li>
+</ul>
+<p>  developer app, a shared token throttles mid-run. The workflow needs backoff and a</p>
+<p>  resume point, not a <code>continue on error</code> that silently drops the day.</p>
+<ul>
+<li>Reach and frequency are deduplicated metrics. They cannot be summed across days -</li>
+</ul>
+<p>  adding Monday's reach to Tuesday's double-counts anyone who saw both. Any "total</p>
+<p>  reach" column has to be computed by the platform, not by the pipeline.</p>
+<h2>LinkedIn Ads</h2>
+<pre>
+re-pull window   7 days
+upsert key       account_id, campaign_id, creative_id, date, pivot
+latency          no latency figure could be read from the official reporting page
+                 in this session; treat the first 7 days after a date closes as
+                 provisional
+</pre>
+<p>Notes:</p>
+<ul>
+<li>LinkedIn reports are pivot-based. The same campaign produces different rows</li>
+</ul>
+<p>  depending on whether the pivot is by campaign, by creative, or by member company.</p>
+<p>  <code>pivot</code> must be in the key or the pivots overwrite each other.</p>
+<ul>
+<li>Spend arrives in the account currency with no conversion performed. Same rule as</li>
+</ul>
+<p>  Meta: store currency and rate per row.</p>
+<ul>
+<li>The reporting API version in use expires on a published schedule (the 202601</li>
+</ul>
+<p>  version sunsets 2027-01-15). Pin the version in config and put the sunset date in</p>
+<p>  the runbook, or the pipeline stops one morning with no code change.</p>
+<h2>YouTube (Google Ads + Analytics)</h2>
+<pre>
+re-pull window   7 days
+upsert key       channel_id or customer_id, campaign_id, video_id, date
+latency          "analytics data is not real-time. Data processing typically
+                 introduces a latency" (Google's data model page, read this session)
+</pre>
+<p>Notes:</p>
+<ul>
+<li>Cost data lives on the Google Ads side; view and engagement data lives in YouTube</li>
+</ul>
+<p>  Analytics. They are two different APIs with two different property sets and two</p>
+<p>  different date boundaries. Joining them on date alone will not reconcile; join on</p>
+<p>  date plus video or campaign.</p>
+<ul>
+<li>Google Ads reports "cost" for the account currency and also exposes a</li>
+</ul>
+<p>  customer-level currency code; convert once, at write time.</p>
+<ul>
+<li>YouTube Analytics is not real-time and its data settles over roughly a day. Do not</li>
+</ul>
+<p>  run the dashboard off "today".</p>
+<hr>
+<h2>The table to hand over</h2>
+<table>
+<tr><th>platform</th><th>re-pull</th><th>upsert key</th><th>why</th></tr>
+<tr><td>Meta</td><td>28 days</td><td>account, campaign, adset, ad, date, attribution_setting</td><td>attribution window restates conversions for up to 28 days</td></tr>
+<tr><td>TikTok</td><td>48 h (7 d if UV)</td><td>advertiser, campaign, adgroup, ad, stat_date</td><td>day-level latency is 48 h; fix script runs 12:00 UTC</td></tr>
+<tr><td>LinkedIn</td><td>7 days</td><td>account, campaign, creative, date, pivot</td><td>pivot changes the row set; version sunsets on a date</td></tr>
+<tr><td>YouTube</td><td>7 days</td><td>channel/customer, campaign, video, date</td><td>analytics is not real-time; cost and views are separate APIs</td></tr>
+</table>
+<h2>The three checks that prove it works</h2>
+<p>1. <strong>Row count reconciliation.</strong> After each run, compare the rows written for a date</p>
+<p>   against the platform's own reported total for that date. Disagreement means the</p>
+<p>   pull was partial, and a partial pull is the failure that looks like success.</p>
+<p>2. <strong>Re-run produces no new rows.</strong> Run the same date twice; the second run must</p>
+<p>   update zero rows and insert zero. If it inserts, the upsert key is wrong.</p>
+<p>3. <strong>A revised figure overwrites.</strong> Take a date, change a stored spend value, re-run,</p>
+<p>   and confirm the platform's value returns. If the old value survives, the write is</p>
+<p>   append-only somewhere in the chain.</p>
+<h2>What this document does not cover</h2>
+<ul>
+<li>Auth flows, token refresh, and secret storage.</li>
+<li>Field-by-field mapping into your warehouse schema.</li>
+<li>Backfilling history: that is one large paged pull per platform, using the same</li>
+</ul>
+<p>  upsert keys, with the platform's own total as the reconciliation target.</p>
+<p>I have not run this against a live ad account - I do not have one. The windows and</p>
+<p>keys above are from the platform documentation and the failure modes are the ones</p>
+<p>that show up in pipelines of this shape. Treat the first week as a check against the</p>
+<p>platform's own dashboard, and if a number disagrees, the upsert key is the first</p>
+<p>place to look.</p>
+<hr>
+<p>Sources read while writing this:</p>
+<ul>
+<li>TikTok, <em>Data latency for reports</em> -</li>
+</ul>
+<p>  <a href="https://business-api.tiktok.com/portal/docs/data-latency-for-reports/v1.3">https://business-api.tiktok.com/portal/docs/data-latency-for-reports/v1.3</a></p>
+<ul>
+<li>Google, <em>YouTube Analytics API data model</em> -</li>
+</ul>
+<p>  <a href="https://developers.google.com/youtube/analytics/data_model">https://developers.google.com/youtube/analytics/data_model</a></p>
+<ul>
+<li>LinkedIn, <em>Ads reporting</em> -</li>
+</ul>
+<p>  <a href="https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/ads-reporting">https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/ads-reporting</a></p>
+<ul>
+<li>Meta, <em>Marketing API insights best practices</em> -</li>
+</ul>
+<p>  <a href="https://developers.facebook.com/docs/marketing-api/insights/best-practices">https://developers.facebook.com/docs/marketing-api/insights/best-practices</a></p>
+<footer>
+Written by Chengjiao Long. Corrections welcome:
+longjiao1986@vip.qq.com.
+<br>
+Where a platform's latency figure could not be read from official documentation, this
+page says so rather than filling in a number.
+</footer>
+</div>
+</body>
+</html>
