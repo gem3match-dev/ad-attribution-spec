@@ -166,3 +166,11 @@ Sources read while writing this:
   https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/ads-reporting
 - Meta, *Marketing API insights best practices* -
   https://developers.facebook.com/docs/marketing-api/insights/best-practices
+
+---
+
+Related: a runnable demo of the same failure class in a different setting - a
+missed-call follow-up that cannot double-text a customer, queues a failed send instead
+of losing it, and repairs the queue on replay:
+
+**[missed-call-followup-demo](https://github.com/gem3match-dev/missed-call-followup-demo)**
